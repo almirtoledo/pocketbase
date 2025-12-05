@@ -31,6 +31,15 @@
             <span class="txt">Files storage</span>
         </a>
         <a
+            href="/settings/cache"
+            class="sidebar-list-item"
+            use:active={{ path: "/settings/cache/?.*" }}
+            use:link
+        >
+            <i class="ri-database-2-line" aria-hidden="true" />
+            <span class="txt">Cache</span>
+        </a>
+        <a
             href="/settings/backups"
             class="sidebar-list-item"
             use:active={{ path: "/settings/backups/?.*" }}

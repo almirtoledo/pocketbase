@@ -3,6 +3,7 @@ import PageLogs from "@/components/logs/PageLogs.svelte";
 import PageRecords from "@/components/records/PageRecords.svelte";
 import PageApplication from "@/components/settings/PageApplication.svelte";
 import PageBackups from "@/components/settings/PageBackups.svelte";
+import PageCache from "@/components/settings/PageCache.svelte";
 import PageCrons from "@/components/settings/PageCrons.svelte";
 import PageExportCollections from "@/components/settings/PageExportCollections.svelte";
 import PageImportCollections from "@/components/settings/PageImportCollections.svelte";
@@ -66,6 +67,12 @@ const routes = {
 
     "/settings/storage": wrap({
         component: PageStorage,
+        conditions: [(_) => ApiClient.authStore.isValid],
+        userData: { showAppSidebar: true },
+    }),
+
+    "/settings/cache": wrap({
+        component: PageCache,
         conditions: [(_) => ApiClient.authStore.isValid],
         userData: { showAppSidebar: true },
     }),

@@ -1,5 +1,8 @@
 <script>
     import tooltip from "@/actions/tooltip";
+    import Field from "@/components/base/Field.svelte";
+    import ApiClient from "@/utils/ApiClient";
+    import { addSuccessToast } from "@/stores/toasts";
     import RuleField from "@/components/collections/RuleField.svelte";
     import CommonHelper from "@/utils/CommonHelper";
     import { slide } from "svelte/transition";
@@ -13,6 +16,32 @@
     let showFiltersInfo = false;
 
     let showExtraRules = collection.manageRule !== null || collection.authRule !== "";
+    let isInvalidatingCache = false;
+
+    $: if (!collection.cache) {
+        collection.cache = { enabled: false, ttl: 60 };
+    } else if ((Number(collection.cache.ttl) || 0) <= 0) {
+        collection.cache.ttl = 60;
+    }
+
+    async function invalidateCollectionCache() {
+        if (!collection?.id || isInvalidatingCache) {
+            return;
+        }
+
+        isInvalidatingCache = true;
+
+        try {
+            await ApiClient.send(`/api/collections/${collection.id}/cache/invalidate`, {
+                method: "POST",
+            });
+            addSuccessToast("Collection cache invalidated.");
+        } catch (err) {
+            ApiClient.error(err);
+        }
+
+        isInvalidatingCache = false;
+    }
 </script>
 
 <div class="block m-b-sm handle">
@@ -115,6 +144,47 @@
 
     <RuleField label="Delete rule" formKey="deleteRule" {collection} bind:rule={collection.deleteRule} />
 {/if}
+
+<hr />
+
+<div class="block">
+    <Field class="form-field form-field-toggle" name="cache.enabled" let:uniqueId>
+        <input type="checkbox" id={uniqueId} bind:checked={collection.cache.enabled} />
+        <label for={uniqueId}>
+            <span class="txt">Cache list & view responses</span>
+        </label>
+    </Field>
+
+    {#if collection.cache.enabled}
+        <div class="grid m-t-sm" transition:slide={{ duration: 150 }}>
+            <div class="col-lg-4">
+                <Field class="form-field required" name="cache.ttl" let:uniqueId>
+                    <label for={uniqueId}>TTL (seconds)</label>
+                    <input
+                        type="number"
+                        id={uniqueId}
+                        min="1"
+                        bind:value={collection.cache.ttl}
+                        placeholder="60"
+                    />
+                    <div class="help-block">Default TTL is 60 seconds.</div>
+                </Field>
+            </div>
+
+            <div class="col-lg-4 col-md-6 align-end">
+                <button
+                    type="button"
+                    class="btn btn-sm btn-secondary"
+                    class:btn-loading={isInvalidatingCache}
+                    disabled={!collection.id || isInvalidatingCache}
+                    on:click={() => invalidateCollectionCache()}
+                >
+                    <span class="txt">Invalidate cache</span>
+                </button>
+            </div>
+        </div>
+    {/if}
+</div>
 
 {#if collection?.type === "auth"}
     <hr />

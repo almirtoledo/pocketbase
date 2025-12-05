@@ -21,6 +21,7 @@ func bindCollectionApi(app core.App, rg *router.RouterGroup[*core.RequestEvent])
 	subGroup.PATCH("/{collection}", collectionUpdate)
 	subGroup.DELETE("/{collection}", collectionDelete)
 	subGroup.DELETE("/{collection}/truncate", collectionTruncate)
+	subGroup.POST("/{collection}/cache/invalidate", collectionInvalidateCache)
 	subGroup.PUT("/import", collectionsImport)
 	subGroup.GET("/meta/scaffolds", collectionScaffolds)
 }
@@ -188,6 +189,19 @@ func collectionTruncate(e *core.RequestEvent) error {
 	if err != nil {
 		return e.BadRequestError("Failed to truncate collection (most likely due to required cascade delete record references).", err)
 	}
+
+	core.InvalidateCollectionCache(e.App, collection.Id)
+
+	return e.NoContent(http.StatusNoContent)
+}
+
+func collectionInvalidateCache(e *core.RequestEvent) error {
+	collection, err := e.App.FindCachedCollectionByNameOrId(e.Request.PathValue("collection"))
+	if err != nil || collection == nil {
+		return e.NotFoundError("", err)
+	}
+
+	core.InvalidateCollectionCache(e.App, collection.Id)
 
 	return e.NoContent(http.StatusNoContent)
 }

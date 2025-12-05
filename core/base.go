@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -79,6 +80,8 @@ type BaseApp struct {
 	settings            *Settings
 	subscriptionsBroker *subscriptions.Broker
 	logger              *slog.Logger
+	cacheService        *RecordCacheService
+	cacheMu             sync.RWMutex
 	concurrentDB        dbx.Builder
 	nonconcurrentDB     dbx.Builder
 	auxConcurrentDB     dbx.Builder
@@ -449,6 +452,7 @@ type closer interface {
 // (closing db connections, stopping cron ticker, etc.).
 func (app *BaseApp) ResetBootstrapState() error {
 	app.Cron().Stop()
+	app.closeCacheService()
 
 	var errs []error
 
@@ -612,6 +616,13 @@ func (app *BaseApp) Cron() *cron.Cron {
 // SubscriptionsBroker returns the app realtime subscriptions broker instance.
 func (app *BaseApp) SubscriptionsBroker() *subscriptions.Broker {
 	return app.subscriptionsBroker
+}
+
+// CacheService returns the configured records cache service (if any).
+func (app *BaseApp) CacheService() *RecordCacheService {
+	app.cacheMu.RLock()
+	defer app.cacheMu.RUnlock()
+	return app.cacheService
 }
 
 // NewMailClient creates and returns a new SMTP or Sendmail client
@@ -1382,6 +1393,35 @@ func (app *BaseApp) registerBaseHooks() {
 	app.registerMFAHooks()
 	app.registerOTPHooks()
 	app.registerAuthOriginHooks()
+}
+
+func (app *BaseApp) reinitializeCacheService() error {
+	app.cacheMu.Lock()
+	defer app.cacheMu.Unlock()
+
+	if app.cacheService != nil {
+		app.cacheService.Close()
+		app.cacheService = nil
+	}
+
+	service, err := NewRecordCacheService(app.Settings().Cache)
+	if err != nil {
+		return err
+	}
+
+	app.cacheService = service
+
+	return nil
+}
+
+func (app *BaseApp) closeCacheService() {
+	app.cacheMu.Lock()
+	defer app.cacheMu.Unlock()
+
+	if app.cacheService != nil {
+		app.cacheService.Close()
+		app.cacheService = nil
+	}
 }
 
 // getLoggerMinLevel returns the logger min level based on the

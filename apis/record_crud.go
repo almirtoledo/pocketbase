@@ -2,6 +2,7 @@ package apis
 
 import (
 	cryptoRand "crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -57,6 +58,34 @@ func recordsList(e *core.RequestEvent) error {
 	err = checkForSuperuserOnlyRuleFields(requestInfo)
 	if err != nil {
 		return err
+	}
+
+	cacheService := e.App.CacheService()
+	useCache := canUseCollectionCache(e.App, collection)
+	var cacheKey string
+	var cacheTTL time.Duration
+
+	if useCache {
+		cacheTTL = collectionCacheTTL(collection)
+
+		if v := strings.ToLower(e.Request.Header.Get("Cache-Control")); strings.Contains(v, "no-cache") {
+			useCache = false
+		}
+	}
+
+	if useCache {
+		cacheKey, err = buildCollectionCacheKey(collection, requestInfo, e, cacheScopeRecordsList)
+		if err != nil {
+			e.App.Logger().Debug("Failed to build records list cache key", "error", err)
+			useCache = false
+		} else if payload, err := cacheService.Fetch(e.Request.Context(), cacheKey); err == nil && len(payload) > 0 {
+			var cached any
+			if err := json.Unmarshal(payload, &cached); err == nil {
+				return e.JSON(http.StatusOK, cached)
+			}
+
+			e.App.Logger().Debug("Failed to unmarshal cached records list payload", "error", err)
+		}
 	}
 
 	query := e.App.RecordQuery(collection)
@@ -122,6 +151,14 @@ func recordsList(e *core.RequestEvent) error {
 		}
 
 		return execAfterSuccessTx(true, e.App, func() error {
+			if useCache && cacheKey != "" {
+				if raw, err := json.Marshal(e.Result); err == nil {
+					if err := cacheService.Store(e.Request.Context(), cacheKey, raw, cacheTTL); err != nil {
+						e.App.Logger().Debug("Failed to store records list cache entry", "error", err)
+					}
+				}
+			}
+
 			return e.JSON(http.StatusOK, e.Result)
 		})
 	})
@@ -166,6 +203,34 @@ func recordView(e *core.RequestEvent) error {
 		return e.ForbiddenError("Only superusers can perform this action.", nil)
 	}
 
+	cacheService := e.App.CacheService()
+	useCache := canUseCollectionCache(e.App, collection)
+	var cacheKey string
+	var cacheTTL time.Duration
+
+	if useCache {
+		cacheTTL = collectionCacheTTL(collection)
+
+		if v := strings.ToLower(e.Request.Header.Get("Cache-Control")); strings.Contains(v, "no-cache") {
+			useCache = false
+		}
+	}
+
+	if useCache {
+		cacheKey, err = buildCollectionCacheKey(collection, requestInfo, e, cacheScopeRecordView)
+		if err != nil {
+			e.App.Logger().Debug("Failed to build record view cache key", "error", err)
+			useCache = false
+		} else if payload, err := cacheService.Fetch(e.Request.Context(), cacheKey); err == nil && len(payload) > 0 {
+			var cached any
+			if err := json.Unmarshal(payload, &cached); err == nil {
+				return e.JSON(http.StatusOK, cached)
+			}
+
+			e.App.Logger().Debug("Failed to unmarshal cached record view payload", "error", err)
+		}
+	}
+
 	ruleFunc := func(q *dbx.SelectQuery) error {
 		if !requestInfo.HasSuperuserAuth() && collection.ViewRule != nil && *collection.ViewRule != "" {
 			resolver := core.NewRecordFieldResolver(e.App, collection, requestInfo, true)
@@ -201,6 +266,14 @@ func recordView(e *core.RequestEvent) error {
 		}
 
 		return execAfterSuccessTx(true, e.App, func() error {
+			if useCache && cacheKey != "" {
+				if raw, err := json.Marshal(e.Record); err == nil {
+					if err := cacheService.Store(e.Request.Context(), cacheKey, raw, cacheTTL); err != nil {
+						e.App.Logger().Debug("Failed to store record view cache entry", "error", err)
+					}
+				}
+			}
+
 			return e.JSON(http.StatusOK, e.Record)
 		})
 	})

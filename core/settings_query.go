@@ -45,7 +45,17 @@ func (app *BaseApp) ReloadSettings() error {
 	event.App = app
 
 	return app.OnSettingsReload().Trigger(event, func(e *SettingsReloadEvent) error {
-		return e.App.Settings().loadParam(e.App, param)
+		if err := e.App.Settings().loadParam(e.App, param); err != nil {
+			return err
+		}
+
+		if baseApp, ok := e.App.(*BaseApp); ok {
+			if err := baseApp.reinitializeCacheService(); err != nil {
+				baseApp.Logger().Error("Failed to initialize cache service", "error", err)
+			}
+		}
+
+		return nil
 	})
 }
 

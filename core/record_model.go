@@ -471,6 +471,54 @@ func (app *BaseApp) registerRecordHooks() {
 		},
 		Priority: -99,
 	})
+
+	app.OnRecordAfterCreateSuccess().Bind(&hook.Handler[*RecordEvent]{
+		Id: "__pbRecordCacheAfterCreate__",
+		Func: func(re *RecordEvent) error {
+			if err := re.Next(); err != nil {
+				return err
+			}
+
+			if re.Record != nil && re.Record.Collection() != nil {
+				InvalidateCollectionCache(re.App, re.Record.Collection().Id)
+			}
+
+			return nil
+		},
+		Priority: 99,
+	})
+
+	app.OnRecordAfterUpdateSuccess().Bind(&hook.Handler[*RecordEvent]{
+		Id: "__pbRecordCacheAfterUpdate__",
+		Func: func(re *RecordEvent) error {
+			if err := re.Next(); err != nil {
+				return err
+			}
+
+			if re.Record != nil && re.Record.Collection() != nil {
+				InvalidateCollectionCache(re.App, re.Record.Collection().Id)
+			}
+
+			return nil
+		},
+		Priority: 99,
+	})
+
+	app.OnRecordAfterDeleteSuccess().Bind(&hook.Handler[*RecordEvent]{
+		Id: "__pbRecordCacheAfterDelete__",
+		Func: func(re *RecordEvent) error {
+			if err := re.Next(); err != nil {
+				return err
+			}
+
+			if re.Record != nil && re.Record.Collection() != nil {
+				InvalidateCollectionCache(re.App, re.Record.Collection().Id)
+			}
+
+			return nil
+		},
+		Priority: 99,
+	})
 }
 
 // -------------------------------------------------------------------

@@ -31,6 +31,11 @@ const (
 	systemHookIdSettings = "__pbSettingsSystemHook__"
 )
 
+const (
+	CacheProviderRedis  = "redis"
+	CacheProviderValkey = "valkey"
+)
+
 func (app *BaseApp) registerSettingsHooks() {
 	saveFunc := func(me *ModelEvent) error {
 		if err := me.Next(); err != nil {
@@ -123,6 +128,7 @@ type settings struct {
 	SMTP         SMTPConfig         `form:"smtp" json:"smtp"`
 	Backups      BackupsConfig      `form:"backups" json:"backups"`
 	S3           S3Config           `form:"s3" json:"s3"`
+	Cache        CacheConfig        `form:"cache" json:"cache"`
 	Meta         MetaConfig         `form:"meta" json:"meta"`
 	RateLimits   RateLimitsConfig   `form:"rateLimits" json:"rateLimits"`
 	TrustedProxy TrustedProxyConfig `form:"trustedProxy" json:"trustedProxy"`
@@ -168,6 +174,13 @@ func newDefaultSettings() *Settings {
 				Enabled:     false,
 				MaxRequests: 50,
 				Timeout:     3,
+			},
+			Cache: CacheConfig{
+				Enabled:  false,
+				Provider: CacheProviderRedis,
+				Host:     "",
+				Port:     6379,
+				Database: 0,
 			},
 			RateLimits: RateLimitsConfig{
 				Enabled: false, // @todo once tested enough enable by default for new installations
@@ -252,7 +265,10 @@ func (s *Settings) DBExport(app App) (map[string]any, error) {
 	}
 	result["updated"] = now
 
-	encoded, err := json.Marshal(s.settings)
+	copySettings := s.settings
+	copySettings.Cache.HasPassword = false
+
+	encoded, err := json.Marshal(copySettings)
 	if err != nil {
 		return nil, err
 	}
@@ -279,6 +295,7 @@ func (s *Settings) PostValidate(ctx context.Context, app App) error {
 	defer s.mu.RUnlock()
 
 	return validation.ValidateStructWithContext(ctx, s,
+		validation.Field(&s.Cache),
 		validation.Field(&s.Meta),
 		validation.Field(&s.Logs),
 		validation.Field(&s.SMTP),
@@ -327,10 +344,13 @@ func (s *Settings) MarshalJSON() ([]byte, error) {
 	copy := s.settings
 	s.mu.RUnlock()
 
+	cacheHasPassword := copy.Cache.Password != ""
+
 	sensitiveFields := []*string{
 		&copy.SMTP.Password,
 		&copy.S3.Secret,
 		&copy.Backups.S3.Secret,
+		&copy.Cache.Password,
 	}
 
 	// mask all sensitive fields
@@ -339,6 +359,8 @@ func (s *Settings) MarshalJSON() ([]byte, error) {
 			*v = ""
 		}
 	}
+
+	copy.Cache.HasPassword = cacheHasPassword
 
 	return json.Marshal(copy)
 }
@@ -412,6 +434,46 @@ func (c S3Config) Validate() error {
 		validation.Field(&c.Region, validation.When(c.Enabled, validation.Required)),
 		validation.Field(&c.AccessKey, validation.When(c.Enabled, validation.Required)),
 		validation.Field(&c.Secret, validation.When(c.Enabled, validation.Required)),
+	)
+}
+
+// -------------------------------------------------------------------
+
+type CacheConfig struct {
+	Enabled  bool   `form:"enabled" json:"enabled"`
+	Provider string `form:"provider" json:"provider"`
+	Host     string `form:"host" json:"host"`
+	Port     int    `form:"port" json:"port"`
+	Username string `form:"username" json:"username"`
+	Password string `form:"password" json:"password,omitempty"`
+	Database int    `form:"database" json:"database"`
+	UseTLS   bool   `form:"useTLS" json:"useTLS"`
+
+	// HasPassword indicates whether a credential exists on disk;
+	// it is populated only in API responses to avoid forcing
+	// administrators to re-enter the password on every visit.
+	HasPassword bool `form:"-" json:"hasPassword,omitempty"`
+}
+
+// Validate makes CacheConfig validatable by implementing [validation.Validatable].
+func (c CacheConfig) Validate() error {
+	return validation.ValidateStruct(&c,
+		validation.Field(
+			&c.Provider,
+			validation.When(c.Enabled, validation.Required),
+			validation.In(CacheProviderRedis, CacheProviderValkey),
+		),
+		validation.Field(
+			&c.Host,
+			validation.When(c.Enabled, validation.Required),
+		),
+		validation.Field(
+			&c.Port,
+			validation.When(c.Enabled, validation.Required),
+			validation.Min(1),
+			validation.Max(65535),
+		),
+		validation.Field(&c.Database, validation.Min(0)),
 	)
 }
 

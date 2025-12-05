@@ -345,6 +345,32 @@ func (app *BaseApp) registerCollectionHooks() {
 		},
 		Priority: 99, // execute as latest as possible
 	})
+
+	app.OnCollectionAfterUpdateSuccess().Bind(&hook.Handler[*CollectionEvent]{
+		Id: "__pbCollectionCacheAfterUpdate__",
+		Func: func(e *CollectionEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+
+			InvalidateCollectionCache(e.App, e.Collection.Id)
+			return nil
+		},
+		Priority: 99,
+	})
+
+	app.OnCollectionAfterDeleteSuccess().Bind(&hook.Handler[*CollectionEvent]{
+		Id: "__pbCollectionCacheAfterDelete__",
+		Func: func(e *CollectionEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+
+			InvalidateCollectionCache(e.App, e.Collection.Id)
+			return nil
+		},
+		Priority: 99,
+	})
 }
 
 // @todo experiment eventually replacing the rules *string with a struct?
@@ -380,6 +406,7 @@ type baseCollection struct {
 // Collection defines the table, fields and various options related to a set of records.
 type Collection struct {
 	baseCollection
+	collectionBaseOptions
 	collectionAuthOptions
 	collectionViewOptions
 }
@@ -415,6 +442,7 @@ func NewBaseCollection(name string, optId ...string) *Collection {
 
 	m.initDefaultId()
 	m.initDefaultFields()
+	m.setDefaultBaseOptions()
 
 	return m
 }
@@ -435,6 +463,7 @@ func NewViewCollection(name string, optId ...string) *Collection {
 
 	m.initDefaultId()
 	m.initDefaultFields()
+	m.setDefaultBaseOptions()
 
 	return m
 }
@@ -455,6 +484,7 @@ func NewAuthCollection(name string, optId ...string) *Collection {
 
 	m.initDefaultId()
 	m.initDefaultFields()
+	m.setDefaultBaseOptions()
 	m.setDefaultAuthOptions()
 
 	return m
@@ -506,12 +536,22 @@ func (m *Collection) unmarshalRawOptions() error {
 		return nil
 	}
 
+	if err := json.Unmarshal(raw, &m.collectionBaseOptions); err != nil {
+		return err
+	}
+
 	switch m.Type {
 	case CollectionTypeView:
-		return json.Unmarshal(raw, &m.collectionViewOptions)
+		if err := json.Unmarshal(raw, &m.collectionViewOptions); err != nil {
+			return err
+		}
 	case CollectionTypeAuth:
-		return json.Unmarshal(raw, &m.collectionAuthOptions)
+		if err := json.Unmarshal(raw, &m.collectionAuthOptions); err != nil {
+			return err
+		}
 	}
+
+	m.normalizeBaseOptions()
 
 	return nil
 }
@@ -547,17 +587,21 @@ func (m *Collection) UnmarshalJSON(b []byte) error {
 // Note that non-type related fields are ignored from the serialization
 // (ex. for "view" colections the "auth" fields are skipped).
 func (m Collection) MarshalJSON() ([]byte, error) {
+	m.normalizeBaseOptions()
+
 	switch m.Type {
 	case CollectionTypeView:
 		return json.Marshal(struct {
 			baseCollection
+			collectionBaseOptions
 			collectionViewOptions
-		}{m.baseCollection, m.collectionViewOptions})
+		}{m.baseCollection, m.collectionBaseOptions, m.collectionViewOptions})
 	case CollectionTypeAuth:
 		alias := struct {
 			baseCollection
+			collectionBaseOptions
 			collectionAuthOptions
-		}{m.baseCollection, m.collectionAuthOptions}
+		}{m.baseCollection, m.collectionBaseOptions, m.collectionAuthOptions}
 
 		// ensure that it is always returned as array
 		if alias.OAuth2.Providers == nil {
@@ -576,7 +620,10 @@ func (m Collection) MarshalJSON() ([]byte, error) {
 
 		return json.Marshal(alias)
 	default:
-		return json.Marshal(m.baseCollection)
+		return json.Marshal(struct {
+			baseCollection
+			collectionBaseOptions
+		}{m.baseCollection, m.collectionBaseOptions})
 	}
 }
 
@@ -588,6 +635,8 @@ func (m Collection) String() string {
 
 // DBExport prepares and exports the current collection data for db persistence.
 func (m *Collection) DBExport(app App) (map[string]any, error) {
+	m.normalizeBaseOptions()
+
 	result := map[string]any{
 		"id":         m.Id,
 		"type":       m.Type,
@@ -602,22 +651,27 @@ func (m *Collection) DBExport(app App) (map[string]any, error) {
 		"system":     m.System,
 		"created":    m.Created,
 		"updated":    m.Updated,
-		"options":    `{}`,
 	}
+
+	var options any = m.collectionBaseOptions
 
 	switch m.Type {
 	case CollectionTypeView:
-		if raw, err := types.ParseJSONRaw(m.collectionViewOptions); err == nil {
-			result["options"] = raw
-		} else {
-			return nil, err
-		}
+		options = struct {
+			collectionBaseOptions
+			collectionViewOptions
+		}{m.collectionBaseOptions, m.collectionViewOptions}
 	case CollectionTypeAuth:
-		if raw, err := types.ParseJSONRaw(m.collectionAuthOptions); err == nil {
-			result["options"] = raw
-		} else {
-			return nil, err
-		}
+		options = struct {
+			collectionBaseOptions
+			collectionAuthOptions
+		}{m.collectionBaseOptions, m.collectionAuthOptions}
+	}
+
+	if raw, err := types.ParseJSONRaw(options); err == nil {
+		result["options"] = raw
+	} else {
+		return nil, err
 	}
 
 	return result, nil
